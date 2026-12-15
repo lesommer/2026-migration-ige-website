@@ -1,29 +1,138 @@
-/* Couche d'accès Grist : init, lecture des tables, écritures, identité. */
+/* Couche d'accès Grist : init, lecture des tables, écritures, identité.
+   Durcissement des formes d'enregistrements livrées par l'hôte Grist
+   (port du correctif du widget programme DRAKKAR — programme-widget.html,
+   commit « Harden session ref parsing in Grist widget ») :
+   - pick()  : accès de colonne robuste (clé directe, enveloppe .fields,
+               repli insensible à la casse/underscores)
+   - refOf() : décodage des références sous toutes leurs encodages
+               (nombre, chaîne, ["r", N, "libellé"], {id}, {rowId}…)
+   - toModel(): normalisation de chaque ligne à l'ingestion
+   - vue « données brutes » pour diagnostic immédiat
+*/
 window.G = (() => {
   const TABLES = ['Articles', 'Rubriques', 'Documents', 'Documents_Liens'];
   const cache = {};
-  let writeOk = null;   // null=inconnu, true, false
+  const rawCache = {};
+  let writeOk = null;
   let pushCb = null;
 
+  /* ---------- durcissement (port DRAKKAR) ---------- */
+  const nrm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  function pick(row, key) {
+    if (row == null) return null;
+    if (key in row) return row[key];
+    if (row.fields && key in row.fields) return row.fields[key];
+    const want = nrm(key);
+    const candidates = [];
+    if (typeof row === 'object') {
+      Object.keys(row).forEach(k => { if (k !== 'fields' && k !== 'id') candidates.push([k, row[k]]); });
+      if (row.fields) Object.keys(row.fields).forEach(k => candidates.push([k, row.fields[k]]));
+    }
+    for (const [k, v] of candidates) if (nrm(k) === want) return v;
+    return null;
+  }
+  function refOf(v, depth) {
+    depth = depth || 0;
+    if (depth > 6 || v == null || v === '' || v === 0) return 0;
+    if (typeof v === 'number') return v > 0 ? Math.floor(v) : 0;
+    if (typeof v === 'string') { const m = v.match(/\d+/); return m ? Math.floor(Number(m[0])) : 0; }
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) if (typeof v[i] === 'number' && v[i] > 0) return Math.floor(v[i]);
+      for (let j = 0; j < v.length; j++) { const r = refOf(v[j], depth + 1); if (r > 0) return r; }
+      return 0;
+    }
+    if (typeof v === 'object') {
+      if (v.id != null) return refOf(v.id, depth + 1);
+      if (v.rowId != null) return refOf(v.rowId, depth + 1);
+      return 0;
+    }
+    return 0;
+  }
+  const numOr = (v, fb) => { const n = Number(v); return isNaN(n) ? fb : n; };
+  const strOr = (v, fb = '') => (v == null ? fb : String(v));
+
+  /* colonnes consommées par les onglets, par table */
+  const COLS = {
+    Articles: {
+      ids: ['id', 'id_article', 'id_rubrique', 'id_secteur'],
+      nums: ['visites', 'nb_documents'],
+      strs: ['titre', 'descriptif', 'texte', 'texte_html', 'date', 'date_modif', 'statut',
+             'rubrique_titre', 'lang', 'auteurs', 'nom_site', 'url_site', 'virtuel', 'url_source',
+             'statut_migration', 'decision', 'decision_note', 'decided_at', 'decided_by'],
+    },
+    Rubriques: {
+      ids: ['id', 'id_rubrique', 'id_parent'],
+      nums: ['profondeur', 'nb_articles', 'nb_publies'],
+      strs: ['titre', 'descriptif', 'texte', 'statut', 'date', 'chemin', 'lang'],
+    },
+    Documents: {
+      ids: ['id', 'id_document'],
+      nums: ['taille', 'largeur', 'hauteur', 'nb_usages'],
+      strs: ['extension', 'titre', 'descriptif', 'fichier', 'date', 'mode', 'media', 'distant',
+             'statut', 'credits', 'alt', 'url_source', 'chemin_local', 'statut_download',
+             'decision', 'decision_note', 'decided_at', 'decided_by'],
+    },
+    Documents_Liens: {
+      ids: ['id', 'id_document', 'id_objet'],
+      nums: [],
+      strs: ['objet'],
+    },
+  };
+
+  function toModel(table, r) {
+    const spec = COLS[table];
+    const m = {};
+    for (const k of spec.ids) m[k] = refOf(pick(r, k));
+    for (const k of spec.nums) m[k] = numOr(pick(r, k), null);
+    for (const k of spec.strs) m[k] = strOr(pick(r, k));
+    return m;
+  }
+
+  /* ---------- vue données brutes (diagnostic) ---------- */
+  function updateDebug() {
+    const pre = document.getElementById('dbg-pre');
+    if (!pre) return;
+    const out = [];
+    for (const t of TABLES) {
+      const raw = rawCache[t];
+      if (!raw || !raw.length) { out.push(t + ': aucune ligne reçue'); continue; }
+      const first = raw[0];
+      const keys = (first && typeof first === 'object') ? Object.keys(first).join(', ') : '?';
+      const fields = first && first.fields ? '\n  fields: ' + Object.keys(first.fields).join(', ') : '';
+      let snippet = JSON.stringify(raw.slice(0, 3), null, 1);
+      if (snippet.length > 1100) snippet = snippet.slice(0, 1100) + '…';
+      out.push(t + ' (' + raw.length + ' lignes) — clés de la 1re ligne: ' + keys + fields + '\n' + snippet);
+    }
+    pre.textContent = out.join('\n\n');
+  }
+
+  /* ---------- cycle de vie ---------- */
   async function init(onPush) {
     pushCb = onPush;
     grist.ready({ requiredAccess: 'full' });
     grist.onRecords(debounce(async () => {
-      await loadTable('Articles');
-      if (pushCb) pushCb('Articles');
+      try {
+        await loadTable('Articles');
+        if (pushCb) pushCb('Articles');
+      } catch (e) {
+        App.banner('Mise à jour Grist en échec : ' + (e && e.message ? e.message : e), true);
+      }
     }, 300));
     await Promise.all(TABLES.map(loadTable));
+    updateDebug();
     return cache;
   }
 
   async function loadTable(t) {
     const rows = await grist.fetchTable(t);
-    cache[t] = rows.map(r => Object.assign({}, r));
+    rawCache[t] = rows || [];
+    cache[t] = rawCache[t].map(r => toModel(t, r));
     return cache[t];
   }
 
   async function refreshAll() {
     await Promise.all(TABLES.map(loadTable));
+    updateDebug();
     return cache;
   }
 

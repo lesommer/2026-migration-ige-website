@@ -207,6 +207,19 @@ pre.rawtext { white-space: pre-wrap; font-size: .8rem; background: #fafafa; padd
   color: #fff; padding: 9px 18px; border-radius: 999px; font-size: .85rem; z-index: 60;
   box-shadow: 0 6px 20px rgba(0,0,0,.3);
 }
+
+/* ---------- debug (port du correctif DRAKKAR) ---------- */
+.dbg {
+  position: fixed; bottom: 0; right: 0; left: 0; z-index: 40;
+  background: #f8fafc; border-top: 1px dashed #cbd5e1;
+  font-size: .72rem; color: #64748b; padding: 4px 14px 6px;
+}
+.dbg summary { cursor: pointer; user-select: none; }
+.dbg[open] { box-shadow: 0 -6px 18px rgba(15,23,42,.12); }
+.dbg pre {
+  background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px;
+  overflow: auto; font-size: .66rem; max-height: 240px; margin: 8px 0 4px;
+}
 .hidden { display: none !important; }
 a { color: var(--accent); }
 

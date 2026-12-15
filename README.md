@@ -57,6 +57,17 @@ Fichiers : `index.html` (coque), `style.css` (design), `js/grist.js`
 (couche API), `js/app.js` (état + onglets), `js/revue.js`,
 `js/documents.js`, `js/progres.js`.
 
+### Durcissement des formes d'enregistrements
+
+L'hôte Grist peut livrer les enregistrements sous des formes variées
+(enveloppe `.fields`, références encodées `["r", N, "libellé"]`, clés
+de casse différente). Comme pour le widget programme du workshop
+DRAKKAR (`programme-widget.html`, correctif « Harden session ref
+parsing »), `js/grist.js` normalise chaque ligne à l'ingestion
+(`pick` / `refOf` / `numOr` / `toModel`) et le bandeau
+« Données brutes (debug) » en bas de page montre ce que l'hôte livre
+réellement — le réflexe diagnostic en cas d'affichage vide.
+
 ## Accès participants
 
 1. Créer un compte sur grist.numerique.gouv.fr.

@@ -64,11 +64,19 @@ window.App = (() => {
   /* ---------- onglets ---------- */
   const renderers = {};
   function registerTab(name, fn) { renderers[name] = fn; }
+  function safeRender(name) {
+    try {
+      renderers[name]();
+    } catch (e) {
+      banner('Erreur d’affichage (onglet ' + name + ') : ' + (e && e.message ? e.message : String(e)) + ' — ouvrez « Données brutes (debug) » en bas de page pour le diagnostic.', true);
+      if (window.console) console.error(e);
+    }
+  }
   function setTab(name) {
     S.tab = name;
     document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-    renderers[name]();
+    safeRender(name);
   }
 
   /* ---------- démarrage ---------- */
@@ -82,9 +90,9 @@ window.App = (() => {
     banner('Connexion à la base Grist…');
     try {
       await G.init(async (changed) => {
-        if (S.tab === 'revue') renderers.revue();
-        if (S.tab === 'documents') renderers.documents();
-        if (S.tab === 'progres') renderers.progres();
+        if (S.tab === 'revue') safeRender('revue');
+        if (S.tab === 'documents') safeRender('documents');
+        if (S.tab === 'progres') safeRender('progres');
       });
       banner('');
     } catch (e) {
