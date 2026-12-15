@@ -63,14 +63,12 @@ select {
 
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip {
-  border: 2px solid var(--dec-ad); background: transparent; color: var(--muted);
+  border: 2px solid var(--dec-ad); background: transparent; color: var(--chip-color);
   border-radius: 999px; padding: 4px 12px; font-size: .78rem; font-weight: 600;
   cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
 }
 .chip .dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
 .chip[data-on="1"] { background: currentColor; }
-.chip[data-on="1"] > * { color: #fff; }
-.chip[data-on="1"] { color: var(--chip-color); }
 .chip[data-on="1"] .dot, .chip[data-on="1"] .chip-label { color: #fff; }
 
 /* ---------- revue split ---------- */
