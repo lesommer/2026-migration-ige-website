@@ -1,7 +1,26 @@
 /* Application : état, helpers, onglets, identité, démarrage. */
 window.App = (() => {
+  /* Le widget vit dans une iframe sandboxée par Grist (sans
+     allow-same-origin) : localStorage y lève une SecurityError qui
+     tuait le module entier. Shim : essayer localStorage, sinon
+     stockage en mémoire (l'identité ne survit alors pas au rechargement). */
+  const store = (() => {
+    try {
+      const k = '__ige_probe__';
+      window.localStorage.setItem(k, '1');
+      window.localStorage.removeItem(k);
+      return window.localStorage;
+    } catch (e) {
+      const m = {};
+      return {
+        getItem: k => (k in m ? m[k] : null),
+        setItem: (k, v) => { m[k] = String(v); },
+        removeItem: k => { delete m[k]; },
+      };
+    }
+  })();
   const S = {
-    user: localStorage.getItem('ige-mig-user') || '',
+    user: store.getItem('ige-mig-user') || '',
     tab: 'revue',
     revue: { q: '', rub: '', dec: new Set(['à décider', 'ne pas migrer', 'ok pour migration', 'migré']), sel: null, page: 1 },
     docs: { q: '', ext: '', dl: '', dec: '', rub: '', sel: null },
@@ -56,7 +75,7 @@ window.App = (() => {
     const v = document.getElementById('who-input').value.trim();
     if (!v) { toast('Indiquez votre nom pour signer vos décisions.'); return; }
     S.user = v;
-    localStorage.setItem('ige-mig-user', v);
+    store.setItem('ige-mig-user', v);
     document.getElementById('modal-who').classList.add('hidden');
     document.getElementById('who-name').textContent = v;
   }
@@ -79,8 +98,18 @@ window.App = (() => {
     safeRender(name);
   }
 
-  /* ---------- démarrage ---------- */
+  /* ---------- démarrage (protégé : un crash se voit dans le bandeau) ---------- */
   async function boot() {
+    try {
+      await bootInner();
+    } catch (e) {
+      banner('Erreur au démarrage du tableau de bord : ' + (e && e.message ? e.message : String(e)) +
+        ' — ouvrez « Données brutes (debug) » en bas de page.', true);
+      if (window.console) console.error(e);
+    }
+  }
+
+  async function bootInner() {
     document.getElementById('who-name').textContent = S.user;
     document.getElementById('who-btn').addEventListener('click', askWho);
     document.getElementById('who-save').addEventListener('click', saveWho);

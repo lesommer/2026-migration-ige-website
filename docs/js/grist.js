@@ -1,18 +1,19 @@
 /* Couche d'accès Grist : init, lecture des tables, écritures, identité.
-   Durcissement des formes d'enregistrements livrées par l'hôte Grist
-   (port du correctif du widget programme DRAKKAR — programme-widget.html,
-   commit « Harden session ref parsing in Grist widget ») :
-   - pick()  : accès de colonne robuste (clé directe, enveloppe .fields,
-               repli insensible à la casse/underscores)
-   - refOf() : décodage des références sous toutes leurs encodages
-               (nombre, chaîne, ["r", N, "libellé"], {id}, {rowId}…)
-   - toModel(): normalisation de chaque ligne à l'ingestion
-   - vue « données brutes » pour diagnostic immédiat
+   Durcissements :
+   - formes d'enregistrements livrées par l'hôte (port du correctif DRAKKAR) :
+     pick()/refOf()/numOr()/toModel() — voir README
+   - démarrage étagé : les 4 tables se chargent séparément, un échec
+     n'arrête pas les autres ; statut live dans le bandeau debug
+   - sonde d'accès (getAccessToken) : force/révèle l'octroi de l'accès
+     complet sur les builds anciens de l'hôte
+   - chien de garde 15 s : bandeau explicite si le canal de données
+     ne répond pas
 */
 window.G = (() => {
   const TABLES = ['Articles', 'Rubriques', 'Documents', 'Documents_Liens'];
   const cache = {};
   const rawCache = {};
+  const status = {};
   let writeOk = null;
   let pushCb = null;
 
@@ -50,6 +51,7 @@ window.G = (() => {
   }
   const numOr = (v, fb) => { const n = Number(v); return isNaN(n) ? fb : n; };
   const strOr = (v, fb = '') => (v == null ? fb : String(v));
+  const msg = e => (e && e.message ? e.message : String(e));
 
   /* colonnes consommées par les onglets, par table */
   const COLS = {
@@ -88,38 +90,74 @@ window.G = (() => {
     return m;
   }
 
-  /* ---------- vue données brutes (diagnostic) ---------- */
-  function updateDebug() {
+  /* ---------- vue debug : statut live + donnees brutes ---------- */
+  function setTableStatus(t, s) { status[t] = s; renderDebug(); }
+  function renderDebug() {
     const pre = document.getElementById('dbg-pre');
     if (!pre) return;
-    const out = [];
+    const lines = ['— État de chargement —'];
+    for (const t of TABLES) lines.push(t + ' : ' + (status[t] || 'non démarré'));
+    lines.push('accès complet : ' + (status.__access || 'inconnu'));
     for (const t of TABLES) {
       const raw = rawCache[t];
-      if (!raw || !raw.length) { out.push(t + ': aucune ligne reçue'); continue; }
+      if (!raw) { lines.push('', t + ' : aucune donnée reçue'); continue; }
+      if (!raw.length) { lines.push('', t + ' : 0 ligne'); continue; }
       const first = raw[0];
       const keys = (first && typeof first === 'object') ? Object.keys(first).join(', ') : '?';
       const fields = first && first.fields ? '\n  fields: ' + Object.keys(first.fields).join(', ') : '';
       let snippet = JSON.stringify(raw.slice(0, 3), null, 1);
       if (snippet.length > 1100) snippet = snippet.slice(0, 1100) + '…';
-      out.push(t + ' (' + raw.length + ' lignes) — clés de la 1re ligne: ' + keys + fields + '\n' + snippet);
+      lines.push('', t + ' (' + raw.length + ' lignes) — clés de la 1re ligne: ' + keys + fields, snippet);
     }
-    pre.textContent = out.join('\n\n');
+    pre.textContent = lines.join('\n');
   }
 
   /* ---------- cycle de vie ---------- */
   async function init(onPush) {
     pushCb = onPush;
+    TABLES.forEach(t => { cache[t] = cache[t] || []; rawCache[t] = rawCache[t] || []; status[t] = 'en attente…'; });
+    renderDebug();
     grist.ready({ requiredAccess: 'full' });
     grist.onRecords(debounce(async () => {
       try {
         await loadTable('Articles');
+        setTableStatus('Articles', cache.Articles.length + ' ligne(s) ✓ (maj temps réel)');
         if (pushCb) pushCb('Articles');
       } catch (e) {
-        App.banner('Mise à jour Grist en échec : ' + (e && e.message ? e.message : e), true);
+        App.banner('Mise à jour Grist en échec : ' + msg(e), true);
       }
     }, 300));
-    await Promise.all(TABLES.map(loadTable));
-    updateDebug();
+    /* sonde : sur les builds anciens, getAccessToken force/révèle l'octroi */
+    try {
+      const tok = await grist.getAccessToken();
+      status.__access = (tok && (tok.accessToken || tok.token)) ? 'accordé ✓ (token obtenu)' : 'réponse sans token';
+    } catch (e) {
+      status.__access = 'EN ÉCHEC — ' + msg(e);
+    }
+    renderDebug();
+    const watchdog = setTimeout(() => {
+      const pending = TABLES.filter(t => (status[t] || '').indexOf('✓') < 0);
+      if (pending.length) {
+        App.banner('Canal de données Grist sans réponse pour : ' + pending.join(', ') +
+          '. Si une demande d’accès complet apparaît en haut du widget, cliquez « Autoriser » ; sinon ouvrez « Données brutes (debug) » en bas de page.', true);
+      }
+    }, 15000);
+    await Promise.all(TABLES.map(async t => {
+      setTableStatus(t, 'chargement…');
+      try {
+        await loadTable(t);
+        setTableStatus(t, cache[t].length + ' ligne(s) ✓');
+      } catch (e) {
+        setTableStatus(t, 'ERREUR — ' + msg(e));
+      }
+      if (pushCb) pushCb(t);
+    }));
+    clearTimeout(watchdog);
+    const failed = TABLES.filter(t => String(status[t] || '').indexOf('ERREUR') === 0);
+    if (failed.length) {
+      App.banner('Tables en échec : ' + failed.join(', ') + ' — détail dans « Données brutes (debug) ».', true);
+    }
+    renderDebug();
     return cache;
   }
 
@@ -132,7 +170,7 @@ window.G = (() => {
 
   async function refreshAll() {
     await Promise.all(TABLES.map(loadTable));
-    updateDebug();
+    renderDebug();
     return cache;
   }
 

@@ -68,6 +68,30 @@ parsing »), `js/grist.js` normalise chaque ligne à l'ingestion
 « Données brutes (debug) » en bas de page montre ce que l'hôte livre
 réellement — le réflexe diagnostic en cas d'affichage vide.
 
+### Iframe sandboxée : pas de localStorage
+
+Grist charge les widgets dans une iframe sandboxée sans
+`allow-same-origin` : tout accès à `localStorage` y lève une
+`SecurityError` (c'est ce qui tuait silencieusement le widget au
+démarrage). `js/app.js` utilise un shim : `localStorage` si
+disponible, sinon stockage en mémoire — dans le bac à sable, le nom
+du relecteur doit donc être ressaisi à chaque rechargement de la
+page. Le démarrage est par ailleurs entièrement encapsulé : tout
+crash non géré s'affiche dans le bandeau d'erreur au lieu de laisser
+une page statique muette.
+
+### Configuration de la section (formats de l'hôte)
+
+Cette instance stocke les `options` de section et les
+`widgetOptions` de colonnes **doublement encodées** (chaîne JSON dans
+chaîne JSON) — le format écrit par l'interface web. Une écriture API
+directe avec un objet imbriqué rend le widget muet. Voir la
+correction appliquée à la section Dashboard du doc
+`spip-drupal-staging` (UpdateRecord sur `_grist_Views_section` avec
+`customView` sous forme de chaîne, toutes les clés de métadonnées
+présentes : `widgetDef`, `pluginId`, `sectionId`, `renderAfterReady`,
+`widgetId`, `widgetOptions`, `columnsMapping`).
+
 ## Accès participants
 
 1. Créer un compte sur grist.numerique.gouv.fr.
