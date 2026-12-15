@@ -56,26 +56,52 @@ window.G = (() => {
   const strOr = (v, fb = '') => (v == null ? fb : String(v));
   const msg = e => (e && e.message ? e.message : String(e));
 
+  /* DateTime : ce build ancien livre les dates en epoch SECONDES (format
+     interne grist-core) via docApi.fetchTable. Normalisation vers ISO :
+     - nombre / chaîne numérique 10-13 chiffres -> epoch s ou ms -> ISO
+     - "AAAA-MM-JJ HH:MM:SS" -> "AAAA-MM-JJTHH:MM:SS"
+     - ISO -> tel quel ; toute autre forme -> inchangée (jamais inventer) */
+  const dtOr = v => {
+    if (v == null || v === '' || v === 0) return '';
+    if (typeof v === 'number') {
+      const ms = v > 1e11 ? v : v * 1000;
+      const d = new Date(ms);
+      return isNaN(d.getTime()) ? String(v) : d.toISOString().slice(0, 19);
+    }
+    const s = String(v);
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      const ms = n > 1e11 ? n : n * 1000;
+      const d = new Date(ms);
+      return isNaN(d.getTime()) ? s : d.toISOString().slice(0, 19);
+    }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) return s.replace(' ', 'T');
+    return s;
+  };
+
   /* colonnes consommées par les onglets, par table */
   const COLS = {
     Articles: {
       ids: ['id', 'id_article', 'id_rubrique', 'id_secteur'],
       nums: ['visites', 'nb_documents'],
-      strs: ['titre', 'descriptif', 'texte', 'texte_html', 'date', 'date_modif', 'statut',
+      dts: ['date', 'date_modif', 'decided_at'],
+      strs: ['titre', 'descriptif', 'texte', 'texte_html', 'statut',
              'rubrique_titre', 'lang', 'auteurs', 'nom_site', 'url_site', 'virtuel', 'url_source',
-             'statut_migration', 'decision', 'decision_note', 'decided_at', 'decided_by'],
+             'statut_migration', 'decision', 'decision_note', 'decided_by'],
     },
     Rubriques: {
       ids: ['id', 'id_rubrique', 'id_parent'],
       nums: ['profondeur', 'nb_articles', 'nb_publies'],
-      strs: ['titre', 'descriptif', 'texte', 'statut', 'date', 'chemin', 'lang'],
+      dts: ['date'],
+      strs: ['titre', 'descriptif', 'texte', 'statut', 'chemin', 'lang'],
     },
     Documents: {
       ids: ['id', 'id_document'],
       nums: ['taille', 'largeur', 'hauteur', 'nb_usages'],
-      strs: ['extension', 'titre', 'descriptif', 'fichier', 'date', 'mode', 'media', 'distant',
+      dts: ['date', 'decided_at'],
+      strs: ['extension', 'titre', 'descriptif', 'fichier', 'mode', 'media', 'distant',
              'statut', 'credits', 'alt', 'url_source', 'chemin_local', 'statut_download',
-             'decision', 'decision_note', 'decided_at', 'decided_by'],
+             'decision', 'decision_note', 'decided_by'],
     },
     Documents_Liens: {
       ids: ['id', 'id_document', 'id_objet'],
@@ -89,6 +115,7 @@ window.G = (() => {
     const m = {};
     for (const k of spec.ids) m[k] = refOf(pick(r, k));
     for (const k of spec.nums) m[k] = numOr(pick(r, k), null);
+    for (const k of (spec.dts || [])) m[k] = dtOr(pick(r, k));
     for (const k of spec.strs) m[k] = strOr(pick(r, k));
     return m;
   }

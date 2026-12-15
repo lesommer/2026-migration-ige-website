@@ -31,16 +31,25 @@ window.App = (() => {
   /* ---------- helpers ---------- */
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  /* Date robuste : epoch secondes (convention grist-core, livrée par le
+     build ancien), epoch millisecondes, ISO ou "AAAA-MM-JJ HH:MM:SS". */
+  function toDate(v) {
+    if (v == null || v === '' || v === 0) return null;
+    if (typeof v === 'number') return new Date(v > 1e11 ? v : v * 1000);
+    const s = String(v);
+    if (/^\d{10,13}$/.test(s)) { const n = Number(s); return new Date(n > 1e11 ? n : n * 1000); }
+    return new Date(s.replace(' ', 'T'));
+  }
   function fmtDate(v) {
     if (!v) return '';
-    const d = typeof v === 'number' ? new Date(v) : new Date(String(v).replace(' ', 'T'));
-    if (isNaN(d)) return String(v);
+    const d = toDate(v);
+    if (!d || isNaN(d)) return String(v);
     return d.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
   }
   function fmtWhen(v) {
     if (!v) return '';
-    const d = typeof v === 'number' ? new Date(v) : new Date(String(v).replace(' ', 'T'));
-    if (isNaN(d)) return String(v);
+    const d = toDate(v);
+    if (!d || isNaN(d)) return String(v);
     return d.toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
   const fmtSize = n => {
